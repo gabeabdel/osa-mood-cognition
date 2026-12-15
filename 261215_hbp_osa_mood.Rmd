@@ -1,6 +1,5 @@
 ---
 title: "OSA and cognition: role of mood and sleepiness"
-author: "Gabriel T. Abdelmessih"
 output:
   html_document:
     toc: true

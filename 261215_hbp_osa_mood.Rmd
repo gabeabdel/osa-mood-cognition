@@ -1,0 +1,794 @@
+---
+title: "Obstructive sleep apnea and cognition in midlife: the role of mood symptoms and daytime sleepiness"
+author: "Gabriel T. Abdelmessih"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: true
+    code_folding: show
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  warning = FALSE,
+  message = FALSE
+)
+```
+
+# setup
+
+## load packages
+
+```{r packages}
+library(tidyverse)
+library(broom)
+library(emmeans)
+library(arsenal)
+library(patchwork)
+```
+
+## import analytical dataset
+
+```{r import}
+data_dir <- "/Users/gabrielabdelmessih/Desktop/PhD/3. Data/3. R scripts"
+
+data <- read_csv(
+  file.path(data_dir, "finaldat.csv"),
+  show_col_types = FALSE
+)
+```
+
+## prepare variables
+
+```{r prepare-variables}
+data <- data %>%
+  mutate(
+    osa = factor(
+      osa,
+      levels = c("No", "Yes")
+    ),
+    sex = factor(
+      sex,
+      levels = c("Female", "Male")
+    ),
+
+    # elevated symptom classifications
+    anxiety_high = factor(
+      if_else(hads.anx >= 8, "Yes", "No"),
+      levels = c("No", "Yes")
+    ),
+
+    depression_high = factor(
+      if_else(hads.dep >= 8, "Yes", "No"),
+      levels = c("No", "Yes")
+    ),
+
+    ess_high = factor(
+      if_else(esstot >= 10, "Yes", "No"),
+      levels = c("No", "Yes")
+    ),
+
+    # standardised moderator variables
+    z_anxiety = as.numeric(scale(hads.anx)),
+    z_depression = as.numeric(scale(hads.dep)),
+    z_sleepiness = as.numeric(scale(esstot)),
+
+    # cognitive composites
+    attention = (zdet_bl + zidn_bl) / 2,
+    memory = (zocl_bl + zobkspd_bl) / 2
+  )
+```
+
+## analytical sample checks
+
+```{r sample-checks}
+required_vars <- c(
+  "osa",
+  "age",
+  "sex",
+  "education",
+  "bmi_bl",
+  "hads.anx",
+  "hads.dep",
+  "esstot",
+  "attention",
+  "memory"
+)
+
+# examine missing data
+data %>%
+  summarise(
+    across(
+      all_of(required_vars),
+      ~ sum(is.na(.x))
+    )
+  )
+
+# confirm complete analytical data
+stopifnot(
+  all(complete.cases(data[, required_vars]))
+)
+
+# sample size
+nrow(data)
+
+# sample size by osa status
+table(data$osa)
+
+# sample characteristics
+data %>%
+  summarise(
+    n = n(),
+    mean_age = mean(age),
+    sd_age = sd(age),
+    female_pct = mean(sex == "Female") * 100,
+    osa_pct = mean(osa == "Yes") * 100
+  )
+```
+
+# descriptive statistics
+
+## demographic and clinical characteristics
+
+```{r descriptive-statistics}
+table1_control <- tableby.control(
+  test = TRUE,
+  total = TRUE,
+  numeric.test = "anova",
+  cat.test = "chisq",
+  numeric.stats = c("meansd"),
+  cat.stats = c("countpct"),
+  digits = 2,
+  digits.pct = 1,
+  digits.p = 3
+)
+
+table1 <- tableby(
+  osa ~ age +
+    sex +
+    education +
+    bmi_bl +
+    hads.anx +
+    anxiety_high +
+    hads.dep +
+    depression_high +
+    esstot +
+    ess_high,
+  data = data,
+  control = table1_control
+)
+
+summary(table1, text = TRUE)
+```
+
+# aim 1: associations between osa and mood symptoms
+
+## anxiety and depressive symptom severity
+
+```{r mood-models}
+anx_model <- lm(
+  hads.anx ~ osa +
+    age + sex + education + bmi_bl,
+  data = data
+)
+
+dep_model <- lm(
+  hads.dep ~ osa +
+    age + sex + education + bmi_bl,
+  data = data
+)
+
+mood_models <- list(
+  anxiety = anx_model,
+  depression = dep_model
+)
+
+mood_results <- imap_dfr(
+  mood_models,
+  function(fit, outcome) {
+    
+    tidy(fit, conf.int = TRUE) %>%
+      filter(term == "osaYes") %>%
+      mutate(
+        outcome = outcome,
+        n = nobs(fit)
+      )
+  }
+) %>%
+  select(
+    outcome,
+    n,
+    estimate,
+    std.error,
+    conf.low,
+    conf.high,
+    p.value
+  )
+
+mood_results
+```
+
+## adjusted effect sizes
+
+```{r mood-effect-sizes}
+mood_effect_sizes <- imap_dfr(
+  mood_models,
+  function(fit, outcome) {
+
+    emmeans(fit, ~ osa) %>%
+      eff_size(
+        sigma = sigma(fit),
+        edf = df.residual(fit),
+        method = "revpairwise"
+      ) %>%
+      confint() %>%
+      as.data.frame() %>%
+      mutate(
+        outcome = outcome,
+        n = nobs(fit)
+      )
+  }
+) %>%
+  select(
+    outcome,
+    n,
+    effect.size,
+    lower.CL,
+    upper.CL
+  ) %>%
+  rename(
+    d = effect.size,
+    conf.low = lower.CL,
+    conf.high = upper.CL
+  )
+
+mood_effect_sizes
+```
+
+## moderating associations of daytime sleepiness
+
+```{r mood-interactions}
+anx_ess_model <- lm(
+  hads.anx ~ osa * esstot +
+    age + sex + education + bmi_bl,
+  data = data
+)
+
+dep_ess_model <- lm(
+  hads.dep ~ osa * esstot +
+    age + sex + education + bmi_bl,
+  data = data
+)
+
+mood_ess_models <- list(
+  anxiety = anx_ess_model,
+  depression = dep_ess_model
+)
+
+mood_ess_results <- imap_dfr(
+  mood_ess_models,
+  function(fit, outcome) {
+
+    tidy(fit, conf.int = TRUE) %>%
+      filter(term == "osaYes:esstot") %>%
+      mutate(
+        outcome = outcome,
+        n = nobs(fit)
+      )
+  }
+) %>%
+  select(
+    outcome,
+    n,
+    estimate,
+    std.error,
+    conf.low,
+    conf.high,
+    p.value
+  )
+
+mood_ess_results
+```
+
+## simple slopes
+
+```{r simple-slopes}
+depression_slopes <- emtrends(
+  dep_ess_model,
+  ~ osa,
+  var = "esstot"
+)
+
+summary(
+  depression_slopes,
+  infer = c(TRUE, TRUE),
+  adjust = "none"
+)
+```
+
+# aim 2: moderating associations with cognitive performance
+
+## regression models
+
+```{r cognitive-models}
+outcomes <- c(
+  "attention",
+  "memory"
+)
+
+moderators <- c(
+  "z_anxiety",
+  "z_depression",
+  "z_sleepiness"
+)
+
+covariates <- c(
+  "age",
+  "sex",
+  "education",
+  "bmi_bl"
+)
+
+# generate model specifications
+model_grid <- expand_grid(
+  outcome = outcomes,
+  moderator = moderators
+)
+
+# fit regression models
+cognitive_models <- pmap(
+  model_grid,
+  function(outcome, moderator) {
+
+    f <- reformulate(
+      c(
+        paste0("osa * ", moderator),
+        covariates
+      ),
+      response = outcome
+    )
+
+    lm(f, data = data)
+  }
+)
+
+names(cognitive_models) <- with(
+  model_grid,
+  paste(outcome, moderator, sep = "__")
+)
+
+# extract interaction coefficients
+cognitive_results <- imap_dfr(
+  cognitive_models,
+  function(fit, specification) {
+    
+    tidy(fit, conf.int = TRUE) %>%
+      filter(str_detect(term, "^osaYes:z_")) %>%
+      mutate(
+        specification = specification,
+        n = nobs(fit)
+      )
+  }
+) %>%
+  separate(
+    specification,
+    into = c("outcome", "moderator"),
+    sep = "__"
+  ) %>%
+  select(
+    outcome,
+    moderator,
+    n,
+    estimate,
+    std.error,
+    conf.low,
+    conf.high,
+    p.value
+  )
+
+cognitive_results
+```
+
+## publication-ready table
+
+```{r cognitive-table}
+format_p <- function(p) {
+  ifelse(
+    p < .001,
+    "<.001",
+    sub("^0", "", sprintf("%.3f", p))
+  )
+}
+
+cognitive_table <- cognitive_results %>%
+  mutate(
+    outcome = factor(
+      outcome,
+      levels = c("attention", "memory"),
+      labels = c(
+        "Psychomotor/attention composite",
+        "Working memory/learning composite"
+      )
+    ),
+    
+    moderator = factor(
+      moderator,
+      levels = c(
+        "z_anxiety",
+        "z_depression",
+        "z_sleepiness"
+      ),
+      labels = c(
+        "Anxiety symptoms",
+        "Depressive symptoms",
+        "Daytime sleepiness"
+      )
+    ),
+    
+    `β (95% CI)` = sprintf(
+      "%.3f (%.3f, %.3f)",
+      estimate,
+      conf.low,
+      conf.high
+    ),
+    
+    p = format_p(p.value)
+  ) %>%
+  arrange(outcome, moderator) %>%
+  select(
+    outcome,
+    moderator,
+    `β (95% CI)`,
+    p
+  ) %>%
+  pivot_wider(
+    names_from = moderator,
+    values_from = c(`β (95% CI)`, p),
+    names_glue = "{moderator}: {.value}",
+    names_vary = "slowest"
+  )
+
+knitr::kable(cognitive_table)
+```
+
+# figure 1: associations between osa, mood symptoms and daytime sleepiness
+
+## colours and theme
+
+```{r figure-theme}
+osa_colours <- c(
+  "OSA−" = "#426975",
+  "OSA+" = "#E99B36"
+)
+
+theme_publication <- theme_classic(
+  base_size = 11,
+  base_family = "Arial"
+) +
+  theme(
+    panel.grid.major.y = element_line(
+      colour = "#E5E5E5",
+      linewidth = 0.5
+    ),
+    
+    panel.grid.major.x = element_blank(),
+    panel.grid.minor = element_blank(),
+    
+    axis.line = element_line(
+      colour = "#9A9A9A",
+      linewidth = 0.5
+    ),
+    
+    axis.ticks = element_line(
+      colour = "#9A9A9A",
+      linewidth = 0.4
+    ),
+    
+    axis.text = element_text(
+      colour = "#333333",
+      size = 10
+    ),
+    
+    axis.title = element_text(
+      colour = "#333333",
+      size = 11
+    ),
+    
+    plot.title = element_text(
+      size = 11,
+      face = "plain",
+      hjust = 0
+    ),
+    
+    plot.tag = element_text(
+      size = 11,
+      face = "plain"
+    ),
+    
+    legend.position = "none",
+    aspect.ratio = 0.85,
+    plot.margin = margin(10, 15, 10, 10)
+  )
+```
+
+## estimated marginal means
+
+```{r estimated-marginal-means}
+get_means <- function(fit) {
+
+  emmeans(fit, ~ osa) %>%
+    confint(level = 0.95) %>%
+    as.data.frame() %>%
+    mutate(
+      osa = factor(
+        osa,
+        levels = c("No", "Yes"),
+        labels = c("OSA−", "OSA+")
+      )
+    )
+}
+
+means_anx <- get_means(anx_model)
+means_dep <- get_means(dep_model)
+
+means_anx
+means_dep
+```
+
+## interaction predictions
+
+```{r interaction-predictions}
+# restrict predictions to the central observed
+# ess distribution shared by both osa groups
+
+ess_range <- data %>%
+  group_by(osa) %>%
+  summarise(
+    lower = quantile(esstot, 0.05),
+    upper = quantile(esstot, 0.95),
+    .groups = "drop"
+  )
+
+ess_values <- seq(
+  max(ess_range$lower),
+  min(ess_range$upper),
+  length.out = 100
+)
+
+get_interaction <- function(fit) {
+
+  emmeans(
+    fit,
+    ~ osa | esstot,
+    at = list(
+      esstot = ess_values
+    )
+  ) %>%
+    confint(level = 0.95) %>%
+    as.data.frame() %>%
+    mutate(
+      osa = factor(
+        osa,
+        levels = c("No", "Yes"),
+        labels = c("OSA−", "OSA+")
+      )
+    )
+}
+
+pred_anx <- get_interaction(anx_ess_model)
+pred_dep <- get_interaction(dep_ess_model)
+```
+
+## common axis limits
+
+```{r axis-limits}
+mean_limits <- range(
+  means_anx$lower.CL,
+  means_anx$upper.CL,
+  means_dep$lower.CL,
+  means_dep$upper.CL,
+  na.rm = TRUE
+)
+
+interaction_limits <- range(
+  pred_anx$lower.CL,
+  pred_anx$upper.CL,
+  pred_dep$lower.CL,
+  pred_dep$upper.CL,
+  na.rm = TRUE
+)
+```
+
+## plot adjusted group means
+
+```{r plot-means}
+plot_means <- function(pred, y_label) {
+
+  ggplot(
+    pred,
+    aes(
+      x = osa,
+      y = emmean,
+      colour = osa
+    )
+  ) +
+    
+    geom_errorbar(
+      aes(
+        ymin = lower.CL,
+        ymax = upper.CL
+      ),
+      width = 0.08,
+      linewidth = 0.75
+    ) +
+    
+    geom_point(size = 3.5) +
+    
+    scale_colour_manual(
+      values = osa_colours
+    ) +
+    
+    scale_x_discrete(
+      expand = expansion(add = 0.8)
+    ) +
+    
+    coord_cartesian(
+      ylim = mean_limits
+    ) +
+    
+    labs(
+      x = NULL,
+      y = y_label
+    ) +
+    
+    theme_publication
+}
+
+p1 <- plot_means(
+  means_anx,
+  "Anxiety symptoms"
+)
+
+p2 <- plot_means(
+  means_dep,
+  "Depressive symptoms"
+)
+```
+
+## plot interaction associations
+
+```{r plot-interactions}
+plot_interaction <- function(pred, y_label) {
+
+  ggplot(
+    pred,
+    aes(
+      x = esstot,
+      y = emmean,
+      colour = osa,
+      fill = osa
+    )
+  ) +
+    
+    geom_ribbon(
+      aes(
+        ymin = lower.CL,
+        ymax = upper.CL
+      ),
+      alpha = 0.22,
+      colour = NA
+    ) +
+    
+    geom_line(
+      linewidth = 0.9
+    ) +
+    
+    scale_colour_manual(
+      values = osa_colours
+    ) +
+    
+    scale_fill_manual(
+      values = osa_colours
+    ) +
+    
+    scale_x_continuous(
+      breaks = seq(0, 24, 3)
+    ) +
+    
+    coord_cartesian(
+      ylim = interaction_limits
+    ) +
+    
+    labs(
+      x = "Daytime sleepiness",
+      y = y_label,
+      colour = NULL,
+      fill = NULL
+    ) +
+    
+    theme_publication
+}
+
+p3 <- plot_interaction(
+  pred_anx,
+  "Anxiety symptoms"
+)
+
+p4 <- plot_interaction(
+  pred_dep,
+  "Depressive symptoms"
+)
+
+# add legend to first interaction panel
+p3 <- p3 +
+  theme(
+    legend.position = "inside",
+    legend.position.inside = c(0.05, 0.95),
+    legend.justification = c(0, 1),
+    legend.direction = "vertical",
+    legend.background = element_blank(),
+    legend.key = element_blank(),
+    legend.text = element_text(size = 10),
+    legend.key.width = unit(1.2, "cm"),
+    legend.key.height = unit(0.5, "cm")
+  )
+```
+
+## combine figure panels
+
+```{r figure1}
+figure1 <- (
+  (p1 | p2) /
+  (p3 | p4)
+) +
+  plot_annotation(
+    tag_levels = "A",
+    tag_suffix = ")"
+  ) &
+  theme(
+    plot.tag = element_text(
+      size = 11,
+      face = "plain"
+    )
+  )
+
+figure1
+```
+
+## export figure
+
+```{r export-figure}
+dir.create(
+  "figures",
+  showWarnings = FALSE
+)
+
+ggsave(
+  filename = "figures/figure1_osa_mood_sleepiness.png",
+  plot = figure1,
+  width = 180,
+  height = 160,
+  units = "mm",
+  dpi = 300,
+  bg = "white"
+)
+
+ggsave(
+  filename = "figures/figure1_osa_mood_sleepiness.tiff",
+  plot = figure1,
+  width = 180,
+  height = 160,
+  units = "mm",
+  dpi = 300,
+  compression = "lzw",
+  bg = "white"
+)
+```
+
+# software information
+
+```{r session-info}
+sessionInfo()
+```

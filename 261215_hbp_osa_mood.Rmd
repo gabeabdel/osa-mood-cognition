@@ -149,6 +149,8 @@ table1 <- tableby(
   osa ~ age +
     sex +
     education +
+    race_binary +
+    family_history +
     bmi_bl +
     hads.anx +
     anxiety_high +

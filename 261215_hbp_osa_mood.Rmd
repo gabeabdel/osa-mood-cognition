@@ -1,5 +1,5 @@
 ---
-title: "Obstructive sleep apnea and cognition in midlife: the role of mood symptoms and daytime sleepiness"
+title: "OSA and cognition: role of mood and sleepiness"
 author: "Gabriel T. Abdelmessih"
 output:
   html_document:
